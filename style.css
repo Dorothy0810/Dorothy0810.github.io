@@ -59,6 +59,29 @@ body {
   opacity: 0.7;
 }
 
+#music-toggle {
+  position: absolute;
+  top: 56px;
+  right: 12px;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.9);
+  color: #24547a;
+  font-size: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.12);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+#music-toggle.off {
+  opacity: 0.5;
+}
+
 #start-button {
   position: absolute;
   left: 50%;

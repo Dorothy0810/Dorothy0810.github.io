@@ -6,6 +6,7 @@ const bestValueEl = document.getElementById("best-value");
 const startButton = document.getElementById("start-button");
 const hintText = document.getElementById("hint-text");
 const toastEl = document.getElementById("toast");
+const musicToggleButton = document.getElementById("music-toggle");
 
 let pixelRatio = window.devicePixelRatio || 1;
 let width = 0;
@@ -43,6 +44,10 @@ const SPAWN_MIN_INTERVAL = 550;
 let slowMotionTimer = 0;
 let megaShieldTimer = 0;
 
+let bgm;
+let bgmEnabled = true;
+let bgmStarted = false;
+
 let lastTime = 0;
 let spawnTimer = 0;
 
@@ -66,6 +71,45 @@ function resizeCanvas() {
 window.addEventListener("resize", resizeCanvas);
 resizeCanvas();
 
+function initBgm() {
+  if (bgm) {
+    return;
+  }
+  bgm = new Audio("./bgm.mp3");
+  bgm.loop = true;
+  bgm.volume = 0.7;
+}
+
+function updateMusicButtonUi() {
+  if (!musicToggleButton) {
+    return;
+  }
+  if (bgmEnabled) {
+    musicToggleButton.classList.remove("off");
+    musicToggleButton.textContent = "♫";
+  } else {
+    musicToggleButton.classList.add("off");
+    musicToggleButton.textContent = "✕";
+  }
+}
+
+async function ensureBgmPlaying() {
+  if (!bgmEnabled) {
+    return;
+  }
+  if (!bgm) {
+    initBgm();
+  }
+  if (!bgm) {
+    return;
+  }
+  try {
+    await bgm.play();
+    bgmStarted = true;
+  } catch (e) {
+  }
+}
+
 class Bird {
   constructor() {
     this.reset();
@@ -86,7 +130,7 @@ class Bird {
     if (this.shieldCooldownTimer <= 0) {
       this.shieldActive = true;
       this.shieldTimer = 0.6;
-      this.shieldCooldownTimer = 1;
+      this.shieldCooldownTimer = 0.6;
       spawnShieldBurst(this.x, this.lastRenderY, this.radius);
     }
   }
@@ -212,8 +256,38 @@ class Bubble {
       textColor = "#37474f";
     }
 
+    const baseWidth = r * 3.2;
+    const baseHeight = r * 1.9;
+    let bubbleWidth = baseWidth;
+    let bubbleHeight = baseHeight;
+    let lines = null;
+    let lineHeight = 0;
+    const paddingX = r * 0.6;
+    const paddingY = r * 0.4;
+
+    if (!this.isItem) {
+      const fontSize = Math.floor(r * 0.9);
+      ctx.font = fontSize + "px system-ui";
+      const maxTextWidth = Math.min(width * 0.6, r * 6);
+      const wrapped = wrapTextLines(ctx, this.text, maxTextWidth);
+      lines = wrapped.lines;
+      lineHeight = fontSize * 1.05;
+      const contentWidth = wrapped.maxLineWidth;
+      const contentHeight = lineHeight * lines.length;
+      bubbleWidth = Math.max(baseWidth, contentWidth + paddingX * 2);
+      bubbleHeight = Math.max(baseHeight, contentHeight + paddingY * 2);
+    }
+
     ctx.fillStyle = fill;
-    roundRect(ctx, -r * 1.6, -r * 0.95, r * 3.2, r * 1.9, r * 0.6);
+    const radius = Math.min(r * 0.6, bubbleHeight / 2, bubbleWidth / 2);
+    roundRect(
+      ctx,
+      -bubbleWidth / 2,
+      -bubbleHeight / 2,
+      bubbleWidth,
+      bubbleHeight,
+      radius
+    );
     ctx.fill();
 
     ctx.strokeStyle = stroke;
@@ -253,10 +327,14 @@ class Bubble {
       }
     } else {
       ctx.fillStyle = textColor;
-      ctx.font = `${Math.floor(r * 0.9)}px system-ui`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(this.text, 0, 0);
+      const startY =
+        -bubbleHeight / 2 + paddingY + lineHeight * 0.5;
+      for (let i = 0; i < lines.length; i++) {
+        const y = startY + i * lineHeight;
+        ctx.fillText(lines[i], 0, y);
+      }
     }
 
     ctx.restore();
@@ -333,9 +411,42 @@ function spawnShieldBurst(x, y, r) {
   }
 }
 
-const GOOD_TEXTS = ["支持你", "好主意", "拍得不错", "哈哈好玩", "一起冲"];
-const BAD_TEXTS = ["你不行", "垃圾", "？", "无语", "呵呵"];
-const NOISE_TEXTS = ["表情包", "转发", "已阅", "……", "？？？"];
+const GOOD_TEXTS = [
+  "今天能撑住就很厉害了",
+  "领导不夸我我夸你",
+  "工资不高但你真的尽力了",
+  "这个活没你真干不完",
+  "比昨天的你又强一点",
+  "别急慢慢来已经在进步",
+  "你不是一个人在加班",
+  "为了生活能坚持就很牛",
+  "下班还能笑算赢一半",
+  "情绪稳定已经是顶级能力",
+];
+const BAD_TEXTS = [
+  "ddl快到了人还在摸鱼",
+  "领导在群里@的就是你",
+  "朝九晚九还想躺平",
+  "绩效问心无愧吗",
+  "加班不多话倒挺多",
+  "嘴上想辞职手上没动作",
+  "恋爱想要稳定钱包不稳定",
+  "再这样项目黄了先黄你",
+  "工作不行抱怨倒一套一套",
+  "996还卷不过别人",
+];
+const NOISE_TEXTS = [
+  "房租下周又要扣",
+  "信用卡账单在路上",
+  "外卖今天又点贵了",
+  "工位待的比家久",
+  "地铁晚点心情先加班",
+  "周一上班在盼周五",
+  "月初立的flag月中忘",
+  "保温杯里继续泡枸杞",
+  "朋友圈都在晒offer",
+  "假期一眨眼就没了",
+];
 const ITEM_TEXTS = ["♥", "慢一点", "全屏护盾"];
 
 function randomChoice(list) {
@@ -418,6 +529,10 @@ function resetGame() {
   scoreValueEl.textContent = "0";
   lastTime = performance.now();
   spawnTimer = 0;
+
+  if (!bgmStarted && bgmEnabled) {
+    ensureBgmPlaying();
+  }
 }
 
 function startGame() {
@@ -594,6 +709,52 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.arcTo(x, y, x + radius, y, radius);
 }
 
+function wrapTextLines(ctx, text, maxWidth) {
+  const lines = [];
+  let current = "";
+  let maxLineWidth = 0;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\n") {
+      if (current) {
+        const w = ctx.measureText(current).width;
+        if (w > maxLineWidth) {
+          maxLineWidth = w;
+        }
+        lines.push(current);
+        current = "";
+      }
+      continue;
+    }
+    const testLine = current + ch;
+    const w = ctx.measureText(testLine).width;
+    if (w > maxWidth && current) {
+      const cw = ctx.measureText(current).width;
+      if (cw > maxLineWidth) {
+        maxLineWidth = cw;
+      }
+      lines.push(current);
+      current = ch;
+    } else {
+      current = testLine;
+    }
+  }
+
+  if (current || lines.length === 0) {
+    const w = ctx.measureText(current || text).width;
+    if (w > maxLineWidth) {
+      maxLineWidth = w;
+    }
+    lines.push(current || text);
+  }
+
+  return {
+    lines,
+    maxLineWidth,
+  };
+}
+
 function update(dt) {
   if (gameState !== GAME_STATE.Running) {
     return;
@@ -681,10 +842,12 @@ function loop(timestamp) {
 
 function handleTap() {
   if (gameState === GAME_STATE.Idle) {
+    ensureBgmPlaying();
     startGame();
     bird.activateShield();
     applyInstantShieldDefense();
   } else if (gameState === GAME_STATE.Running) {
+    ensureBgmPlaying();
     bird.activateShield();
     applyInstantShieldDefense();
   } else if (gameState === GAME_STATE.Over) {
@@ -696,6 +859,27 @@ startButton.addEventListener("click", function (e) {
   e.stopPropagation();
   handleTap();
 });
+
+if (musicToggleButton) {
+  updateMusicButtonUi();
+  musicToggleButton.addEventListener("click", function (e) {
+    e.stopPropagation();
+    if (!bgm) {
+      initBgm();
+    }
+    if (!bgm) {
+      return;
+    }
+    if (bgmEnabled) {
+      bgmEnabled = false;
+      bgm.pause();
+    } else {
+      bgmEnabled = true;
+      ensureBgmPlaying();
+    }
+    updateMusicButtonUi();
+  });
+}
 
 canvas.addEventListener("pointerdown", function (e) {
   e.preventDefault();
@@ -713,3 +897,6 @@ canvas.addEventListener(
 
 resetGame();
 requestAnimationFrame(loop);
+window.addEventListener("load", function () {
+  ensureBgmPlaying();
+});
