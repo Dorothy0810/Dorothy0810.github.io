@@ -28,6 +28,9 @@ let gameState = GAME_STATE.Idle;
 let bird;
 let bubbles = [];
 let particles = [];
+let floatingTexts = [];
+let bgParticles = [];
+let soulBird = null;
 let score = 0;
 
 const MAX_HP = 3;
@@ -58,6 +61,13 @@ birdImage.onload = function () {
   birdImageLoaded = true;
 };
 
+const soulBirdImage = new Image();
+let soulBirdImageLoaded = false;
+soulBirdImage.src = "./only_bird.png";
+soulBirdImage.onload = function () {
+  soulBirdImageLoaded = true;
+};
+
 function resizeCanvas() {
   const rect = canvas.getBoundingClientRect();
   pixelRatio = window.devicePixelRatio || 1;
@@ -66,10 +76,36 @@ function resizeCanvas() {
   canvas.width = width * pixelRatio;
   canvas.height = height * pixelRatio;
   ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  initBgParticles();
 }
 
 window.addEventListener("resize", resizeCanvas);
-resizeCanvas();
+
+const manboAudio = new Audio("./manbo.mp3");
+let lastManboTime = 0;
+const MANBO_COOLDOWN = 100; // ms
+
+function playManbo() {
+  if (!bgmEnabled) {
+    return;
+  }
+  const now = performance.now();
+  if (now - lastManboTime < MANBO_COOLDOWN) {
+    return;
+  }
+  
+  // Try to play without cloning if possible, or limit cloning frequency
+  // Using cloneNode can be heavy if called too frequently
+  // For safety, we use a try-catch block
+  try {
+    const sound = manboAudio.cloneNode();
+    sound.volume = 0.8;
+    sound.play().catch(() => {});
+    lastManboTime = now;
+  } catch (e) {
+    console.error("Audio play failed", e);
+  }
+}
 
 function initBgm() {
   if (bgm) {
@@ -77,7 +113,7 @@ function initBgm() {
   }
   bgm = new Audio("./bgm.mp3");
   bgm.loop = true;
-  bgm.volume = 0.7;
+  bgm.volume = 0.3;
 }
 
 function updateMusicButtonUi() {
@@ -106,7 +142,21 @@ async function ensureBgmPlaying() {
   try {
     await bgm.play();
     bgmStarted = true;
-  } catch (e) {
+  } catch (e) {}
+}
+
+function initBgParticles() {
+  bgParticles = [];
+  const count = 12;
+  for (let i = 0; i < count; i++) {
+    bgParticles.push({
+      x: Math.random() * width,
+      y: Math.random() * height,
+      r: 20 + Math.random() * 60,
+      vx: (Math.random() - 0.5) * 10,
+      vy: (Math.random() - 0.5) * 10,
+      alpha: 0.1 + Math.random() * 0.15,
+    });
   }
 }
 
@@ -178,22 +228,27 @@ class Bird {
     ctx.arc(0, 0, r * 0.8, 0, Math.PI * 2);
     ctx.clip();
 
-    if (birdImageLoaded && birdImage.width > 0 && birdImage.height > 0) {
-      const aspect = birdImage.width / birdImage.height;
-      const targetHeight = r * 1.5;
-      const targetWidth = targetHeight * aspect;
-      ctx.drawImage(
-        birdImage,
-        -targetWidth / 2,
-        -targetHeight / 2,
-        targetWidth,
-        targetHeight
-      );
-    } else {
-      ctx.fillStyle = "#5ec5ff";
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2);
-      ctx.fill();
+    // Only draw bird inside if game is not over (or soul hasn't left)
+    // Actually user says: "death -> hide bird.png from center, show only_bird.png moving away"
+    // So if gameState is Over, we hide the internal image.
+    if (gameState !== GAME_STATE.Over) {
+      if (birdImageLoaded && birdImage.width > 0 && birdImage.height > 0) {
+        const aspect = birdImage.width / birdImage.height;
+        const targetHeight = r * 1.5;
+        const targetWidth = targetHeight * aspect;
+        ctx.drawImage(
+          birdImage,
+          -targetWidth / 2,
+          -targetHeight / 2,
+          targetWidth,
+          targetHeight
+        );
+      } else {
+        ctx.fillStyle = "#5ec5ff";
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     ctx.restore();
@@ -329,8 +384,7 @@ class Bubble {
       ctx.fillStyle = textColor;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      const startY =
-        -bubbleHeight / 2 + paddingY + lineHeight * 0.5;
+      const startY = -bubbleHeight / 2 + paddingY + lineHeight * 0.5;
       for (let i = 0; i < lines.length; i++) {
         const y = startY + i * lineHeight;
         ctx.fillText(lines[i], 0, y);
@@ -374,6 +428,70 @@ class Particle {
   }
 }
 
+class Shockwave {
+  constructor(x, y) {
+    this.x = x;
+    this.y = y;
+    this.life = 0.5; // seconds
+    this.maxLife = 0.5;
+    this.r = 10;
+  }
+
+  update(dt) {
+    this.life -= dt;
+    this.r += dt * 400;
+  }
+
+  isDead() {
+    return this.life <= 0;
+  }
+
+  draw(ctx) {
+    const t = Math.max(this.life / this.maxLife, 0);
+    ctx.save();
+    ctx.globalAlpha = t;
+    ctx.strokeStyle = "rgba(144, 202, 249, 0.8)";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+class FloatingText {
+  constructor(x, y, text) {
+    this.x = x;
+    this.y = y;
+    this.text = text;
+    this.life = 0.8;
+    this.maxLife = 0.8;
+    this.vy = -60;
+  }
+
+  update(dt) {
+    this.life -= dt;
+    this.y += this.vy * dt;
+  }
+
+  isDead() {
+    return this.life <= 0;
+  }
+
+  draw(ctx) {
+    const t = Math.max(this.life / this.maxLife, 0);
+    ctx.save();
+    ctx.globalAlpha = t;
+    ctx.fillStyle = "#ffeb3b";
+    ctx.font = "bold 24px system-ui";
+    ctx.strokeStyle = "#f57f17";
+    ctx.lineWidth = 3;
+    ctx.strokeText(this.text, this.x, this.y);
+    ctx.fillText(this.text, this.x, this.y);
+    ctx.restore();
+  }
+}
+
 function drawShield(ctx, r, intensity) {
   const radius = r * (1.15 + 0.1 * intensity);
   const gradient = ctx.createRadialGradient(0, 0, radius * 0.3, 0, 0, radius);
@@ -392,6 +510,8 @@ function drawShield(ctx, r, intensity) {
 }
 
 function spawnShieldBurst(x, y, r) {
+  particles.push(new Shockwave(x, y));
+
   for (let i = 0; i < 20; i++) {
     const angle = (Math.PI * 2 * i) / 20;
     const speed = 220 + Math.random() * 80;
@@ -409,6 +529,14 @@ function spawnShieldBurst(x, y, r) {
       )
     );
   }
+}
+
+function spawnFloatingText(text) {
+  const angle = Math.random() * Math.PI * 2;
+  const dist = bird.radius * 1.5;
+  const x = bird.x + Math.cos(angle) * dist;
+  const y = bird.lastRenderY + Math.sin(angle) * dist;
+  floatingTexts.push(new FloatingText(x, y, text));
 }
 
 const GOOD_TEXTS = [
@@ -520,6 +648,8 @@ function resetGame() {
   bird = new Bird();
   bubbles = [];
   particles = [];
+  floatingTexts = [];
+  soulBird = null;
   score = 0;
   hp = MAX_HP;
   calmStreak = 0;
@@ -553,6 +683,18 @@ function endGame() {
   hintText.classList.remove("hidden");
   hintText.textContent = "被情绪卷走了，再试一次，学会只不鸟该不鸟的。";
 
+  // Spawn soul bird
+  const angle = Math.random() * Math.PI * 2;
+  const speed = 300;
+  soulBird = {
+    x: bird.x,
+    y: bird.lastRenderY,
+    vx: Math.cos(angle) * speed,
+    vy: Math.sin(angle) * speed,
+    rotation: 0,
+    rotSpeed: (Math.random() - 0.5) * 4,
+  };
+
   if (score > bestScore) {
     bestScore = score;
     bestValueEl.textContent = String(bestScore);
@@ -581,6 +723,7 @@ function handleBubbleHit(bubble) {
         score += 5;
         scoreValueEl.textContent = String(score);
         showToast("心情满满，额外+5分");
+        spawnFloatingText("+5");
       }
     } else if (bubble.text === "慢一点") {
       slowMotionTimer = 3;
@@ -594,6 +737,7 @@ function handleBubbleHit(bubble) {
 
   if (bird.shieldActive || megaShieldTimer > 0) {
     if (bubble.type === BUBBLE_TYPE.Bad) {
+      playManbo();
       filterStreak += 1;
       calmStreak = 0;
       const gain = 1 + Math.min(filterStreak, 3);
@@ -619,6 +763,7 @@ function handleBubbleHit(bubble) {
       scoreValueEl.textContent = String(score);
       showToast("收纳好话 x" + calmStreak + " +" + gain);
       spawnShieldBurst(bubble.x, bubble.y, bubble.radius);
+      spawnFloatingText("+" + gain);
     } else if (bubble.type === BUBBLE_TYPE.Bad) {
       calmStreak = 0;
       filterStreak = 0;
@@ -661,6 +806,14 @@ function drawBackground(ctx) {
   gradient.addColorStop(1, "#ffffff");
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, width, height);
+
+  // Draw background particles
+  bgParticles.forEach((p) => {
+    ctx.fillStyle = `rgba(255, 255, 255, ${p.alpha})`;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    ctx.fill();
+  });
 
   ctx.fillStyle = "rgba(255,255,255,0.9)";
   const cloudCount = 6;
@@ -756,7 +909,31 @@ function wrapTextLines(ctx, text, maxWidth) {
 }
 
 function update(dt) {
+  // Update background particles always
+  bgParticles.forEach((p) => {
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    if (p.x < -p.r) p.x = width + p.r;
+    if (p.x > width + p.r) p.x = -p.r;
+    if (p.y < -p.r) p.y = height + p.r;
+    if (p.y > height + p.r) p.y = -p.r;
+  });
+
+  // Update soul bird if exists
+  if (soulBird) {
+    soulBird.x += soulBird.vx * dt;
+    soulBird.y += soulBird.vy * dt;
+    soulBird.rotation += soulBird.rotSpeed * dt;
+  }
+
   if (gameState !== GAME_STATE.Running) {
+    // Still update particles for death effect
+    particles.forEach(function (p) {
+      p.update(dt);
+    });
+    particles = particles.filter(function (p) {
+      return !p.isDead();
+    });
     return;
   }
 
@@ -808,6 +985,13 @@ function update(dt) {
   particles = particles.filter(function (p) {
     return !p.isDead();
   });
+
+  floatingTexts.forEach(function (t) {
+    t.update(dt);
+  });
+  floatingTexts = floatingTexts.filter(function (t) {
+    return !t.isDead();
+  });
 }
 
 function render() {
@@ -820,8 +1004,31 @@ function render() {
 
   bird.draw(ctx);
 
+  // Draw Soul Bird if active
+  if (soulBird && soulBirdImageLoaded) {
+    ctx.save();
+    ctx.translate(soulBird.x, soulBird.y);
+    ctx.rotate(soulBird.rotation);
+    const r = bird.radius;
+    const aspect = soulBirdImage.width / soulBirdImage.height;
+    const targetHeight = r * 1.5;
+    const targetWidth = targetHeight * aspect;
+    ctx.drawImage(
+      soulBirdImage,
+      -targetWidth / 2,
+      -targetHeight / 2,
+      targetWidth,
+      targetHeight
+    );
+    ctx.restore();
+  }
+
   particles.forEach(function (p) {
     p.draw(ctx);
+  });
+
+  floatingTexts.forEach(function (t) {
+    t.draw(ctx);
   });
 
   drawHp(ctx);
@@ -895,7 +1102,9 @@ canvas.addEventListener(
   { passive: false }
 );
 
+resizeCanvas();
 resetGame();
+initBgParticles();
 requestAnimationFrame(loop);
 window.addEventListener("load", function () {
   ensureBgmPlaying();
